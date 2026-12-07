@@ -87,21 +87,19 @@ SELECT a.AlertID,
        a.AgentID,
        a.TxnID,
        a.EventTime,
-       CASE
-           WHEN a.TxnID IS NOT NULL THEN
-                CASE WHEN EXISTS (SELECT 1 FROM fraud.KnownFraud AS k WHERE k.TxnID = a.TxnID) THEN 1 ELSE 0 END
-           WHEN a.WalletID IS NOT NULL THEN
-                CASE WHEN EXISTS (SELECT 1
-                                  FROM fraud.KnownFraud AS k
-                                  JOIN core.Txn AS t ON t.TxnID = k.TxnID
-                                  WHERE a.WalletID IN (t.FromWalletID, t.ToWalletID)) THEN 1 ELSE 0 END
-           ELSE
-                CASE WHEN EXISTS (SELECT 1
-                                  FROM fraud.KnownFraud AS k
-                                  JOIN core.Txn AS t ON t.TxnID = k.TxnID
-                                  WHERE t.AgentID = a.AgentID) THEN 1 ELSE 0 END
-       END AS IsTruePositive
-FROM fraud.Alert AS a;
+       ISNULL(m.IsMatch, 0) AS IsTruePositive
+FROM fraud.Alert AS a
+/* OUTER APPLY gives a plain column we can SUM later (a CASE WHEN EXISTS(...) inside a view cannot be aggregated) */
+OUTER APPLY
+(
+    SELECT TOP (1) 1 AS IsMatch
+    FROM fraud.KnownFraud AS k
+    JOIN core.Txn AS t ON t.TxnID = k.TxnID
+    WHERE (a.TxnID IS NOT NULL AND k.TxnID = a.TxnID)                                       -- transaction alert
+       OR (a.TxnID IS NULL AND a.WalletID IS NOT NULL
+           AND a.WalletID IN (t.FromWalletID, t.ToWalletID))                                -- wallet alert
+       OR (a.TxnID IS NULL AND a.WalletID IS NULL AND t.AgentID = a.AgentID)                -- agent alert
+) AS m;
 GO
 
 CREATE OR ALTER VIEW fraud.vw_RulePerformance
@@ -125,20 +123,21 @@ WITH Caught AS
     SELECT k.TxnID,
            k.Pattern,
            t.Amount,
-           CASE WHEN EXISTS
-           (
-               SELECT 1
-               FROM fraud.Alert AS a
-               WHERE a.TxnID = t.TxnID                                                       -- its own alert
-                  OR (a.TxnID IS NULL AND a.WalletID IS NOT NULL
-                      AND a.WalletID IN (t.FromWalletID, t.ToWalletID))                      -- wallet-level alert
-                  OR (a.TxnID IS NULL AND a.AgentID IS NOT NULL AND a.AgentID = t.AgentID)   -- agent-level alert
-                  OR (a.WalletID = t.FromWalletID
-                      AND a.EventTime BETWEEN DATEADD(HOUR, -24, t.TxnDateTime)
-                                          AND DATEADD(HOUR,  24, t.TxnDateTime))             -- sender alerted same day
-           ) THEN 1 ELSE 0 END AS IsCaught
+           ISNULL(c.IsMatch, 0) AS IsCaught
     FROM fraud.KnownFraud AS k
     JOIN core.Txn AS t ON t.TxnID = k.TxnID
+    OUTER APPLY
+    (
+        SELECT TOP (1) 1 AS IsMatch
+        FROM fraud.Alert AS a
+        WHERE a.TxnID = t.TxnID                                                       -- its own alert
+           OR (a.TxnID IS NULL AND a.WalletID IS NOT NULL
+               AND a.WalletID IN (t.FromWalletID, t.ToWalletID))                      -- wallet-level alert
+           OR (a.TxnID IS NULL AND a.AgentID IS NOT NULL AND a.AgentID = t.AgentID)   -- agent-level alert
+           OR (a.WalletID = t.FromWalletID
+               AND a.EventTime BETWEEN DATEADD(HOUR, -24, t.TxnDateTime)
+                                   AND DATEADD(HOUR,  24, t.TxnDateTime))             -- sender alerted same day
+    ) AS c
 )
 SELECT Pattern,
        COUNT(*)                                            AS FraudTransactions,

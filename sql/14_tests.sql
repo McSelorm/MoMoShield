@@ -34,16 +34,24 @@ DECLARE @Count     INT;
 DECLARE @Info      VARCHAR(300);
 
 /* ---------- T1. Money adds up ---------- */
+WITH Moves AS
+(
+    SELECT ToWalletID AS WalletID, Amount AS Change           -- money in
+    FROM core.Txn WHERE Status = 'SUCCESS' AND ToWalletID IS NOT NULL
+    UNION ALL
+    SELECT FromWalletID, -(Amount + Fee)                       -- money out (with fee)
+    FROM core.Txn WHERE Status = 'SUCCESS' AND FromWalletID IS NOT NULL
+),
+Flow AS
+(
+    SELECT WalletID, SUM(Change) AS NetFlow
+    FROM Moves
+    GROUP BY WalletID
+)
 SELECT @Count = COUNT(*)
 FROM core.Wallet AS w
-CROSS APPLY
-(
-    SELECT ISNULL(SUM(CASE WHEN t.ToWalletID   = w.WalletID THEN t.Amount END), 0)
-         - ISNULL(SUM(CASE WHEN t.FromWalletID = w.WalletID THEN t.Amount + t.Fee END), 0) AS NetFlow
-    FROM core.Txn AS t
-    WHERE t.Status = 'SUCCESS' AND (t.FromWalletID = w.WalletID OR t.ToWalletID = w.WalletID)
-) AS f
-WHERE w.OpeningBalance + f.NetFlow <> w.Balance;
+LEFT JOIN Flow AS f ON f.WalletID = w.WalletID
+WHERE w.OpeningBalance + ISNULL(f.NetFlow, 0) <> w.Balance;
 
 INSERT INTO #TestResults VALUES (1, 'Opening balance + money in - money out = balance, for every wallet',
        CASE WHEN @Count = 0 THEN 'PASS' ELSE 'FAIL' END, CONCAT(@Count, ' wallets do not add up'));
