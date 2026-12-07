@@ -145,14 +145,17 @@ EXEC fraud.usp_TraceMoney @StartTxnID = <TxnID from fraud.KnownFraud>;
 
 ## Results
 
-After running `12_run_engine.sql` and `14_tests.sql`, these are the screenshots to look at:
+### ✅ 14 of 14 tests passed
+
+![MoMo Shield test results: 14 of 14 tests passed](docs/test-results.png)
+
+Every test passes: the money always adds up, bad data is blocked, transactions cannot be deleted or edited, frozen wallets cannot send money, every hidden fraud pattern is detected, and the money trail reaches the cash-out.
+
+To explore the results yourself after running `12_run_engine.sql`:
 
 - **Rule precision:** `SELECT * FROM fraud.vw_RulePerformance;`
 - **Fraud recall:** `SELECT * FROM fraud.vw_PatternRecall;`
 - **Watchlist:** `SELECT TOP 15 * FROM fraud.vw_RiskWatchlist;`
-- **Tests:** all 14 rows should say **PASS**
-
-*(Screenshots go in the `docs/` folder.)*
 
 **An honest note:** the fraud here is planted, so high recall shows the rules work *as designed*. Real fraud is messier. Criminals change their behaviour, so real rules need tuning, and the false alarms in `vw_RulePerformance` show the trade-off every fraud team has to manage.
 
